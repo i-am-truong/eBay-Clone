@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import axios from 'axios';
+import chatStorage from '../../utils/indexedDBStorage';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:9999/api';
 
@@ -12,39 +13,136 @@ export const fetchConversations = createAsyncThunk(
       if (!token) {
         return rejectWithValue('No token found');
       }
+
+      // Try to get from IndexedDB first
+      const cachedConversations = await chatStorage.getConversations();
       
       const response = await axios.get(`${API_URL}/chat/conversations`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       
-      return response.data.conversations;
+      const conversations = response.data.conversations;
+
+      // Save to IndexedDB
+      await chatStorage.saveConversations(conversations);
+      
+      return {
+        conversations,
+        fromCache: false
+      };
     } catch (error) {
+      // If network fails, return cached data
+      const cachedConversations = await chatStorage.getConversations();
+      if (cachedConversations.length > 0) {
+        return {
+          conversations: cachedConversations,
+          fromCache: true
+        };
+      }
       return rejectWithValue(error.response?.data?.message || 'Failed to fetch conversations');
     }
   }
 );
 
-// Async thunk for fetching messages in a conversation
+// Async thunk for fetching messages with cursor pagination
 export const fetchMessages = createAsyncThunk(
   'chat/fetchMessages',
-  async (conversationId, { getState, rejectWithValue }) => {
+  async ({ conversationId, cursor = null, limit = 50 }, { getState, rejectWithValue }) => {
     try {
       const token = getState().auth.token;
       if (!token) {
         return rejectWithValue('No token found');
       }
+
+      // If no cursor, try to get from IndexedDB first
+      if (!cursor) {
+        const cachedMessages = await chatStorage.getAllMessages(conversationId);
+        if (cachedMessages.length > 0) {
+          // Return cached messages immediately for faster UX
+          // We'll still fetch from server in background
+        }
+      }
       
+      const params = new URLSearchParams();
+      if (cursor) params.append('cursor', cursor);
+      params.append('limit', limit);
+
       const response = await axios.get(
-        `${API_URL}/chat/conversations/${conversationId}/messages`,
+        `${API_URL}/chat/conversations/${conversationId}/messages?${params}`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
       
+      const { messages, hasMore, nextCursor } = response.data;
+
+      // Save to IndexedDB (append if cursor, replace if initial load)
+      await chatStorage.saveMessages(conversationId, messages, !!cursor);
+
       return {
         conversationId,
-        messages: response.data.messages
+        messages,
+        hasMore,
+        nextCursor,
+        isInitialLoad: !cursor
       };
     } catch (error) {
+      // If network fails and it's initial load, return cached data
+      if (!cursor) {
+        const cachedMessages = await chatStorage.getAllMessages(conversationId);
+        if (cachedMessages.length > 0) {
+          return {
+            conversationId,
+            messages: cachedMessages,
+            hasMore: false,
+            nextCursor: null,
+            isInitialLoad: true,
+            fromCache: true
+          };
+        }
+      }
       return rejectWithValue(error.response?.data?.message || 'Failed to fetch messages');
+    }
+  }
+);
+
+// Async thunk for loading more (older) messages
+export const loadMoreMessages = createAsyncThunk(
+  'chat/loadMoreMessages',
+  async ({ conversationId }, { getState, rejectWithValue }) => {
+    try {
+      const token = getState().auth.token;
+      if (!token) {
+        return rejectWithValue('No token found');
+      }
+
+      const { messages, messageCursors } = getState().chat;
+      const cursor = messageCursors[conversationId];
+
+      if (!cursor) {
+        return rejectWithValue('No cursor available');
+      }
+
+      const params = new URLSearchParams();
+      params.append('cursor', cursor);
+      params.append('limit', '50');
+
+      const response = await axios.get(
+        `${API_URL}/chat/conversations/${conversationId}/messages?${params}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      
+      const { messages: newMessages, hasMore, nextCursor } = response.data;
+
+      // Save to IndexedDB (append)
+      await chatStorage.saveMessages(conversationId, newMessages, true);
+
+      return {
+        conversationId,
+        messages: newMessages,
+        hasMore,
+        nextCursor
+      };
+    } catch (error) {
+      return rejectWithValue(error.response?.data?.message || 'Failed to load more messages');
     }
   }
 );
@@ -74,7 +172,10 @@ export const startConversation = createAsyncThunk(
 const initialState = {
   conversations: [],
   activeConversation: null,
-  messages: {},
+  messages: {}, // { conversationId: [messages] }
+  messageCursors: {}, // { conversationId: cursor }
+  hasMoreMessages: {}, // { conversationId: boolean }
+  loadingMore: {}, // { conversationId: boolean }
   loading: false,
   error: null,
   onlineUsers: {},
@@ -94,6 +195,9 @@ const chatSlice = createSlice({
         state.messages[conversationId] = [];
       }
       state.messages[conversationId].push(message);
+
+      // Save to IndexedDB asynchronously
+      chatStorage.saveMessages(conversationId, [message], true).catch(console.error);
       
       // Update the last message of the conversation
       const conversationIndex = state.conversations.findIndex(
@@ -138,6 +242,9 @@ const chatSlice = createSlice({
           state.messages[conversationId].push(realMessage);
           console.log('No optimistic message found, added real message:', realMessage._id);
         }
+
+        // Update IndexedDB
+        chatStorage.saveMessages(conversationId, [realMessage], true).catch(console.error);
         
         // Update the last message of the conversation
         const conversationIndex = state.conversations.findIndex(
@@ -199,6 +306,8 @@ const chatSlice = createSlice({
       }
     },
     clearChatState: (state) => {
+      // Clear IndexedDB asynchronously
+      chatStorage.clearAll().catch(console.error);
       return initialState;
     }
   },
@@ -210,7 +319,7 @@ const chatSlice = createSlice({
         state.error = null;
       })
       .addCase(fetchConversations.fulfilled, (state, action) => {
-        state.conversations = action.payload;
+        state.conversations = action.payload.conversations;
         state.loading = false;
       })
       .addCase(fetchConversations.rejected, (state, action) => {
@@ -224,8 +333,20 @@ const chatSlice = createSlice({
         state.error = null;
       })
       .addCase(fetchMessages.fulfilled, (state, action) => {
-        const { conversationId, messages } = action.payload;
-        state.messages[conversationId] = messages;
+        const { conversationId, messages, hasMore, nextCursor, isInitialLoad } = action.payload;
+        
+        if (isInitialLoad) {
+          state.messages[conversationId] = messages;
+        } else {
+          // Prepend older messages
+          state.messages[conversationId] = [
+            ...messages,
+            ...(state.messages[conversationId] || [])
+          ];
+        }
+        
+        state.hasMoreMessages[conversationId] = hasMore;
+        state.messageCursors[conversationId] = nextCursor;
         state.loading = false;
         
         // Reset unread count
@@ -240,6 +361,29 @@ const chatSlice = createSlice({
       .addCase(fetchMessages.rejected, (state, action) => {
         state.error = action.payload;
         state.loading = false;
+      })
+      
+      // Handle loadMoreMessages
+      .addCase(loadMoreMessages.pending, (state, action) => {
+        const conversationId = action.meta.arg.conversationId;
+        state.loadingMore[conversationId] = true;
+      })
+      .addCase(loadMoreMessages.fulfilled, (state, action) => {
+        const { conversationId, messages, hasMore, nextCursor } = action.payload;
+        
+        // Prepend older messages
+        state.messages[conversationId] = [
+          ...messages,
+          ...(state.messages[conversationId] || [])
+        ];
+        
+        state.hasMoreMessages[conversationId] = hasMore;
+        state.messageCursors[conversationId] = nextCursor;
+        state.loadingMore[conversationId] = false;
+      })
+      .addCase(loadMoreMessages.rejected, (state, action) => {
+        const conversationId = action.meta.arg.conversationId;
+        state.loadingMore[conversationId] = false;
       })
       
       // Handle startConversation

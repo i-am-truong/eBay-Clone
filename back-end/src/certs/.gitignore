@@ -1,0 +1,16 @@
+# Ignore private keys and certificates
+*.key
+*.crt
+*.pem
+*.p12
+*.pfx
+
+# Keep backup files out of repo
+*.backup_*
+
+# Keep scripts and config
+!localhost.conf
+!generate-cert.ps1
+!trust-certificate.ps1
+!README.md
+!.gitignore

@@ -1,17 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { createReview, fetchUserReviews } from '../../features/review/reviewSlice';
 import { FaStar, FaRegStar, FaSpinner, FaArrowLeft } from 'react-icons/fa';
 
 const WriteReview = () => {
   const { productId } = useParams();
+  const [searchParams] = useSearchParams();
+  const orderItemId = searchParams.get('orderItemId'); // NEW: Get orderItemId from URL
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { loading, success, userReviews } = useSelector((state) => state.review);
   
   const [reviewForm, setReviewForm] = useState({
     productId: '',
+    orderItemId: '', // NEW
     rating: 5,
     comment: '',
   });
@@ -24,11 +27,15 @@ const WriteReview = () => {
   }, [dispatch]);
 
   useEffect(() => {
-    // Set the product ID from URL params
+    // Set the product ID and order item ID from URL params
     if (productId) {
-      setReviewForm(prev => ({ ...prev, productId }));
+      setReviewForm(prev => ({ 
+        ...prev, 
+        productId,
+        orderItemId: orderItemId || '' // NEW: Also set orderItemId if provided
+      }));
     }
-  }, [productId]);
+  }, [productId, orderItemId]);
 
   // Disabled review checking temporarily to allow reviews for all shipped items
   useEffect(() => {

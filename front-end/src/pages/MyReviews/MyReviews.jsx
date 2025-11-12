@@ -129,12 +129,12 @@ const MyReviews = () => {
                           {review.productId.title}
                         </Link>
                       ) : (
-                        'Product not available'
+                        'Sản phẩm không còn'
                       )}
                     </h2>
                     {review.rating && renderStars(review.rating)}
                     <div className="text-gray-500 text-sm mt-1">
-                      Posted on {formatDate(review.createdAt)}
+                      Đăng lúc {formatDate(review.createdAt)}
                     </div>
                   </div>
                 </div>
@@ -143,14 +143,14 @@ const MyReviews = () => {
                   <button
                     onClick={() => handleEdit(review)}
                     className="text-blue-600 hover:text-blue-800"
-                    title="Edit review"
+                    title="Chỉnh sửa đánh giá"
                   >
                     <FaEdit />
                   </button>
                   <button
                     onClick={() => handleDelete(review._id)}
                     className="text-red-600 hover:text-red-800"
-                    title="Delete review"
+                    title="Xóa đánh giá"
                   >
                     <FaTrash />
                   </button>
@@ -163,7 +163,7 @@ const MyReviews = () => {
               
               {review.parentId && (
                 <div className="mt-4 ml-8 p-4 bg-gray-50 rounded-md">
-                  <div className="text-sm text-gray-500">Reply to:</div>
+                  <div className="text-sm text-gray-500">Trả lời cho:</div>
                   <p className="text-gray-700 italic">{review.parentId.comment}</p>
                 </div>
               )}
@@ -182,12 +182,12 @@ const MyReviews = () => {
         </div>
       ) : (
         <div className="bg-gray-50 border rounded-md p-8 text-center">
-          <p className="text-gray-600 mb-4">You haven't written any reviews yet.</p>
+          <p className="text-gray-600 mb-4">Bạn chưa viết đánh giá nào.</p>
           <Link
             to="/"
             className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 inline-block"
           >
-            Browse Products
+            Xem sản phẩm
           </Link>
         </div>
       )}
@@ -197,7 +197,7 @@ const MyReviews = () => {
         <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50 flex items-center justify-center">
           <div className="relative mx-auto p-6 bg-white w-full max-w-md rounded-lg shadow-lg">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-lg font-bold">Edit Review</h3>
+              <h3 className="text-lg font-bold">Chỉnh sửa đánh giá</h3>
               <button
                 onClick={handleEditCancel}
                 className="text-gray-500 hover:text-gray-700"
@@ -209,7 +209,7 @@ const MyReviews = () => {
             <form onSubmit={handleEditSubmit}>
               <div className="mb-4">
                 <label className="block text-gray-700 text-sm font-bold mb-2">
-                  Rating
+                  Đánh giá
                 </label>
                 <div className="flex gap-1">
                   {[1, 2, 3, 4, 5].map((star) => (
@@ -227,7 +227,7 @@ const MyReviews = () => {
               
               <div className="mb-4">
                 <label htmlFor="comment" className="block text-gray-700 text-sm font-bold mb-2">
-                  Comment
+                  Nhận xét
                 </label>
                 <textarea
                   id="comment"
@@ -237,7 +237,7 @@ const MyReviews = () => {
                   required
                   rows="4"
                   className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring focus:border-blue-300"
-                  placeholder="Write your review here..."
+                  placeholder="Viết nhận xét của bạn..."
                 ></textarea>
               </div>
               
@@ -247,7 +247,7 @@ const MyReviews = () => {
                   onClick={handleEditCancel}
                   className="mr-2 px-4 py-2 text-gray-700 bg-gray-200 rounded-lg hover:bg-gray-300"
                 >
-                  Cancel
+                  Hủy
                 </button>
                 <button
                   type="submit"
@@ -256,11 +256,11 @@ const MyReviews = () => {
                 >
                   {loading ? (
                     <>
-                      <FaSpinner className="animate-spin" /> Updating...
+                      <FaSpinner className="animate-spin" /> Đang cập nhật...
                     </>
                   ) : (
                     <>
-                      <FaCheck /> Update Review
+                      <FaCheck /> Cập nhật đánh giá
                     </>
                   )}
                 </button>

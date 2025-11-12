@@ -27,6 +27,7 @@ const OrderDetail = () => {
   // State for review form
   const [reviewForm, setReviewForm] = useState({
     productId: '',
+    orderItemId: '', // NEW: Link review to specific order item
     rating: 5,
     comment: '',
   });
@@ -44,8 +45,9 @@ const OrderDetail = () => {
   const [paymentMethod, setPaymentMethod] = useState(null);
   const [checkingPayment, setCheckingPayment] = useState(false);
   
-  // Track which products have been reviewed
-  const [reviewedProducts, setReviewedProducts] = useState(new Set());
+  // Track which ORDER ITEMS have been reviewed (not just products)
+  const [reviewedOrderItems, setReviewedOrderItems] = useState(new Set());
+  const [reviewedProducts, setReviewedProducts] = useState(new Set()); // Keep for backward compatibility
   const [reviewedProductsList, setReviewedProductsList] = useState([]);
   
   // Track which items have return requests
@@ -93,36 +95,71 @@ const OrderDetail = () => {
     }
   }, [dispatch, orderDetails]);
   
-  // Update reviewedProducts Set when userReviews are fetched
+  // Update reviewedOrderItems Set when userReviews are fetched
   useEffect(() => {
+    console.log('\n========== OrderDetail: Processing Reviews ==========');
+    console.log('userReviews:', userReviews);
+    console.log('userReviews length:', userReviews?.length);
+    
     if (userReviews && userReviews.length > 0) {
+      const reviewedOrderItemIds = new Set();
       const reviewedProductIds = new Set();
       const reviewedList = [];
       
-      userReviews.forEach(review => {
-        // Only consider primary reviews (not replies)
+      userReviews.forEach((review, idx) => {
+        console.log(`\n--- Review ${idx + 1} Details ---`);
+        console.log('Review object:', review);
+        console.log('  _id:', review._id);
+        console.log('  parentId:', review.parentId);
+        console.log('  rating:', review.rating);
+        console.log('  productId:', review.productId);
+        console.log('  orderItemId:', review.orderItemId); // NEW
+        
+        // Backend now only returns primary reviews (parentId: null)
         if (review.parentId === null || !review.parentId) {
-          let productId = null;
+          // NEW: Track reviewed order items (if orderItemId exists)
+          if (review.orderItemId) {
+            const orderItemId = typeof review.orderItemId === 'string' 
+              ? review.orderItemId 
+              : (review.orderItemId?._id ? String(review.orderItemId._id) : String(review.orderItemId));
+            reviewedOrderItemIds.add(orderItemId);
+            console.log('  ✓ Added order item to reviewed set:', orderItemId);
+          }
           
+          // Also track product IDs for backward compatibility
+          let productId = null;
           if (review.productId?._id) {
-            productId = review.productId._id;
-            reviewedProductIds.add(productId);
+            productId = String(review.productId._id);
           } else if (typeof review.productId === 'string') {
             productId = review.productId;
-            reviewedProductIds.add(productId);
+          } else if (review.productId && typeof review.productId === 'object') {
+            productId = String(review.productId);
           }
           
           if (productId) {
+            reviewedProductIds.add(productId);
             reviewedList.push(productId);
+            console.log('  ✓ Added product to reviewed set:', productId);
           }
+        } else {
+          console.log('  ⊘ Skipped (is a reply)');
         }
       });
       
+      setReviewedOrderItems(reviewedOrderItemIds);
       setReviewedProductsList(reviewedList);
       setReviewedProducts(reviewedProductIds);
       
-      // Debug log to check what products are being marked as reviewed
-      console.log('Reviewed products:', [...reviewedProductIds]);
+      console.log('\n========== RESULT ==========');
+      console.log('Reviewed order item IDs:', [...reviewedOrderItemIds]);
+      console.log('Reviewed product IDs:', [...reviewedProductIds]);
+      console.log('Total user reviews:', userReviews.length);
+      console.log('============================\n');
+    } else {
+      setReviewedOrderItems(new Set());
+      setReviewedProducts(new Set());
+      setReviewedProductsList([]);
+      console.log('OrderDetail - No user reviews found');
     }
   }, [userReviews]);
 
@@ -131,12 +168,13 @@ const OrderDetail = () => {
     if (reviewSuccess) {
       setReviewForm({
         productId: '',
+        orderItemId: '',
         rating: 5,
         comment: '',
       });
       setReviewFormVisible(false);
       
-      // Refresh user reviews to update the list of reviewed products
+      // Refresh user reviews to update the list of reviewed order items
       dispatch(fetchUserReviews({ page: 1, limit: 100 }));
     }
   }, [reviewSuccess, dispatch]);
@@ -185,9 +223,10 @@ const OrderDetail = () => {
     }));
   };
 
-  const showReviewForm = (productId) => {
+  const showReviewForm = (productId, orderItemId) => {
     setReviewForm({
       productId,
+      orderItemId: orderItemId || '', // NEW: Pass order item ID
       rating: 5,
       comment: '',
     });
@@ -355,12 +394,30 @@ const OrderDetail = () => {
   };
 
   // Only show review button for shipped items that haven't been reviewed yet
+  // Check if an ORDER ITEM has already been reviewed
+  const hasBeenReviewed = (orderItemId) => {
+    // Check if the ORDER ITEM ID exists in our set of reviewed order items
+    if (!orderItemId) {
+      console.log('[hasBeenReviewed] orderItemId is null/undefined, returning false');
+      return false;
+    }
+    
+    const orderItemIdStr = typeof orderItemId === 'string' ? orderItemId : String(orderItemId);
+    const result = reviewedOrderItems.has(orderItemIdStr);
+    
+    console.log(`[hasBeenReviewed] Checking orderItemId: "${orderItemIdStr}"`);
+    console.log(`[hasBeenReviewed] reviewedOrderItems set:`, [...reviewedOrderItems]);
+    console.log(`[hasBeenReviewed] Result: ${result}`);
+    
+    return result;
+  };
+  
   const canReview = (item) => {
     if (!item || !item.productId) return false;
     
-    const productId = item.productId._id;
-    // Make sure item is shipped and has not been reviewed yet
-    return item.status === 'shipped' && !reviewedProducts.has(productId);
+    const orderItemId = item._id; // Use order item ID instead of product ID
+    // Make sure item is shipped and THIS SPECIFIC order item has not been reviewed yet
+    return item.status === 'shipped' && !hasBeenReviewed(orderItemId);
   };
 
   // Only show dispute button for shipped items that haven't been disputed yet
@@ -710,14 +767,14 @@ const OrderDetail = () => {
                                                   <td className="px-6 py-4 whitespace-nowrap text-right">
   {item.status === 'shipped' && item.productId && (
     <>
-      {reviewedProducts.has(item.productId._id) ? (
+      {hasBeenReviewed(item._id) ? (
         <span className="text-green-600 bg-green-50 px-3 py-1.5 rounded-lg text-sm font-medium inline-flex items-center gap-1">
           <FaCheck className="text-xs" /> Reviewed
         </span>
       ) : (
         <button
           className="text-blue-600 hover:text-blue-800 font-medium bg-blue-50 hover:bg-blue-100 transition-colors px-3 py-1.5 rounded-lg text-sm"
-          onClick={() => showReviewForm(item.productId._id)}
+          onClick={() => showReviewForm(item.productId._id, item._id)}
         >
           Leave Review
         </button>

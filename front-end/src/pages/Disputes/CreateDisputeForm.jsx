@@ -12,6 +12,8 @@ import {
   FaTimes,
   FaCheck,
   FaSave,
+  FaTrash,
+  FaInfoCircle,
 } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -19,6 +21,7 @@ import {
   getDisputeDraft,
   deleteDisputeDraft,
 } from "../../utils/disputeStorage";
+import { disputeLog } from "../../utils/disputeLogger";
 
 const CreateDisputeForm = () => {
   const { orderItemId } = useParams();
@@ -34,16 +37,21 @@ const CreateDisputeForm = () => {
   });
 
   const [autoSaved, setAutoSaved] = useState(false);
+  const [draftLoaded, setDraftLoaded] = useState(false);
 
   // Load draft when component mounts
   useEffect(() => {
     if (orderItemId) {
+      disputeLog.formOpened(orderItemId);
+      
       const draft = getDisputeDraft(orderItemId);
       if (draft) {
         setFormData({
           orderItemId,
           description: draft.description || "",
         });
+        setDraftLoaded(true);
+        disputeLog.draftRestored(orderItemId);
       }
     }
   }, [orderItemId]);
@@ -51,7 +59,12 @@ const CreateDisputeForm = () => {
   // Check if the order item is eligible for dispute when the component mounts
   useEffect(() => {
     if (orderItemId) {
-      dispatch(checkDisputeEligibility(orderItemId));
+      dispatch(checkDisputeEligibility(orderItemId))
+        .then((result) => {
+          if (result.payload) {
+            disputeLog.eligibilityCheck(orderItemId, result.payload);
+          }
+        });
     }
   }, [dispatch, orderItemId]);
 
@@ -60,6 +73,7 @@ const CreateDisputeForm = () => {
     if (formData.description.trim() && orderItemId) {
       const timer = setTimeout(() => {
         saveDisputeDraft(orderItemId, { description: formData.description });
+        disputeLog.draftSaved(orderItemId, formData.description);
         setAutoSaved(true);
 
         // Hide auto-save indicator after 2 seconds
@@ -97,7 +111,31 @@ const CreateDisputeForm = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    dispatch(createDispute(formData));
+    disputeLog.submitStarted(formData.orderItemId, formData.description);
+    
+    dispatch(createDispute(formData))
+      .then((result) => {
+        if (result.payload && result.payload.success) {
+          disputeLog.submitSuccess(formData.orderItemId, result.payload.dispute._id);
+        } else if (result.error) {
+          disputeLog.submitError(formData.orderItemId, result.error);
+        }
+      })
+      .catch((error) => {
+        disputeLog.submitError(formData.orderItemId, error);
+      });
+  };
+
+  const handleClearDraft = () => {
+    if (window.confirm('Are you sure you want to clear the saved draft? This action cannot be undone.')) {
+      setFormData({
+        orderItemId: orderItemId || "",
+        description: "",
+      });
+      deleteDisputeDraft(orderItemId);
+      setDraftLoaded(false);
+      setAutoSaved(false);
+    }
   };
 
   // If we're still checking eligibility, show loading
@@ -173,6 +211,34 @@ const CreateDisputeForm = () => {
           </div>
           <h1 className="text-2xl font-bold text-gray-800">Create a Dispute</h1>
         </div>
+
+        <AnimatePresence>
+          {draftLoaded && !success && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="mb-6 bg-blue-50 border border-blue-200 p-4 rounded-lg"
+            >
+              <div className="flex items-start gap-3">
+                <FaInfoCircle className="text-blue-600 mt-0.5 flex-shrink-0" />
+                <div className="flex-1">
+                  <p className="text-blue-800 font-medium">Draft Restored</p>
+                  <p className="text-blue-700 text-sm mt-1">
+                    Your previous draft has been restored. The form auto-saves every 3 seconds while you type.
+                  </p>
+                </div>
+                <button
+                  onClick={handleClearDraft}
+                  className="text-blue-600 hover:text-blue-800 hover:bg-blue-100 p-2 rounded-lg transition-colors flex-shrink-0"
+                  title="Clear draft"
+                >
+                  <FaTrash className="text-sm" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <AnimatePresence>
           {success && (

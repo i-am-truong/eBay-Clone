@@ -87,7 +87,7 @@ const updateSellerFeedback = async (sellerId) => {
 // Create a new review for a product
 const createReview = async (req, res) => {
   try {
-    const { productId, rating, comment, parentId } = req.body;
+    const { productId, rating, comment, parentId, orderItemId } = req.body;
     const reviewerId = req.user.id;
 
     // Validate required fields
@@ -138,17 +138,41 @@ const createReview = async (req, res) => {
         });
       }
 
-      // Check if the user has already reviewed this product
-      const existingReview = await Review.findOne({
-        productId,
-        reviewerId,
-        parentId: null, // Only check primary reviews, not replies
-      });
-
-      if (existingReview) {
-        return res.status(403).json({
-          error: "You have already reviewed this product",
+      // NEW LOGIC: Check if THIS SPECIFIC order item has been reviewed (if orderItemId provided)
+      if (orderItemId) {
+        const existingReview = await Review.findOne({
+          orderItemId,
+          reviewerId,
+          parentId: null,
         });
+
+        if (existingReview) {
+          return res.status(403).json({
+            error: "You have already reviewed this order item",
+          });
+        }
+
+        // Verify the orderItemId belongs to the user and is shipped
+        const orderItem = await OrderItem.findById(orderItemId).populate('orderId');
+        if (!orderItem || orderItem.orderId.buyerId.toString() !== reviewerId || orderItem.status !== 'shipped') {
+          return res.status(403).json({
+            error: "Invalid order item or order item not shipped",
+          });
+        }
+      } else {
+        // BACKWARD COMPATIBILITY: If no orderItemId provided, use old logic (one review per product)
+        const existingReview = await Review.findOne({
+          productId,
+          reviewerId,
+          parentId: null,
+          orderItemId: { $exists: false }, // Only check old reviews without orderItemId
+        });
+
+        if (existingReview) {
+          return res.status(403).json({
+            error: "You have already reviewed this product",
+          });
+        }
       }
     }
     // If it's a reply, check if the parent review exists
@@ -166,6 +190,7 @@ const createReview = async (req, res) => {
       rating: parentId ? undefined : rating, // Only include rating if it's not a reply
       comment,
       parentId: parentId || null,
+      orderItemId: orderItemId || undefined, // Link to specific order item if provided
     });
 
     await review.save();
@@ -267,11 +292,22 @@ const getBuyerReviews = async (req, res) => {
     const buyerId = req.user.id;
     const { page = 1, limit = 10 } = req.query;
 
+    console.log(`\n=== getBuyerReviews called for buyerId: ${buyerId} ===`);
+
     // Calculate pagination
     const skip = (page - 1) * limit;
 
-    // Find reviews created by this buyer
-    const reviews = await Review.find({ reviewerId: buyerId })
+    // Find reviews created by this buyer - ONLY primary reviews (not replies)
+    // This ensures we only get actual product reviews, not reply comments
+    // Use $in: [null] to match both null and undefined values
+    const reviews = await Review.find({ 
+      reviewerId: buyerId,
+      $or: [
+        { parentId: null },
+        { parentId: { $exists: false } }
+      ],
+      rating: { $exists: true, $ne: null } // Must have a rating (primary reviews only)
+    })
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(parseInt(limit))
@@ -280,13 +316,34 @@ const getBuyerReviews = async (req, res) => {
         select: "title image price",
       })
       .populate({
-        path: "parentId",
-        select: "comment",
+        path: "orderItemId",
+        select: "quantity unitPrice status",
       })
       .lean();
 
-    // Get total count for pagination
-    const total = await Review.countDocuments({ reviewerId: buyerId });
+    console.log(`Found ${reviews.length} primary reviews (parentId: null)`);
+    reviews.forEach((review, index) => {
+      console.log(`Review ${index + 1}:`, {
+        _id: review._id,
+        productId: review.productId?._id || review.productId,
+        parentId: review.parentId,
+        rating: review.rating,
+        hasComment: !!review.comment
+      });
+    });
+
+    // Get total count for pagination - also filter by parentId: null and must have rating
+    const total = await Review.countDocuments({ 
+      reviewerId: buyerId,
+      $or: [
+        { parentId: null },
+        { parentId: { $exists: false } }
+      ],
+      rating: { $exists: true, $ne: null }
+    });
+
+    console.log(`Total primary reviews for buyer: ${total}`);
+    console.log('=== End getBuyerReviews ===\n');
 
     return res.status(200).json({
       reviews,

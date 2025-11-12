@@ -5,17 +5,40 @@ import { fetchUserDisputes, cancelDispute } from '../../features/dispute/dispute
 import { FaSpinner, FaExclamationCircle, FaClock, FaSearch, FaChevronDown, FaChevronUp, FaBan } from 'react-icons/fa';
 import { format } from 'date-fns';
 import { motion } from 'framer-motion';
+import { saveDisputeFilters, getDisputeFilters } from '../../utils/disputeStorage';
+import { disputeLog } from '../../utils/disputeLogger';
 
 const MyDisputes = () => {
   const dispatch = useDispatch();
   const { disputes, loading, success } = useSelector((state) => state.dispute);
+  
+  // Load saved filters from localStorage
+  const savedFilters = getDisputeFilters();
+  
   const [expandedDisputes, setExpandedDisputes] = useState({});
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState(savedFilters?.searchQuery || '');
+  const [statusFilter, setStatusFilter] = useState(savedFilters?.statusFilter || '');
 
   useEffect(() => {
-    dispatch(fetchUserDisputes());
+    dispatch(fetchUserDisputes())
+      .then((result) => {
+        if (result.payload && result.payload.disputes) {
+          disputeLog.listFetched(result.payload.disputes.length);
+        }
+      });
   }, [dispatch, success]);
+  
+  // Save filters to localStorage when they change
+  useEffect(() => {
+    saveDisputeFilters({
+      searchQuery,
+      statusFilter
+    });
+    
+    if (searchQuery || statusFilter) {
+      disputeLog.filterApplied({ searchQuery, statusFilter });
+    }
+  }, [searchQuery, statusFilter]);
   
   // Log disputes để kiểm tra cấu trúc chính xác
   useEffect(() => {
@@ -44,7 +67,19 @@ const MyDisputes = () => {
 
   const handleCancelDispute = (disputeId) => {
     if (window.confirm('Are you sure you want to cancel this dispute? This action cannot be undone.')) {
-      dispatch(cancelDispute(disputeId));
+      disputeLog.cancelStarted(disputeId);
+      
+      dispatch(cancelDispute(disputeId))
+        .then((result) => {
+          if (result.payload && result.payload.success) {
+            disputeLog.cancelSuccess(disputeId);
+          } else if (result.error) {
+            disputeLog.cancelError(disputeId, result.error);
+          }
+        })
+        .catch((error) => {
+          disputeLog.cancelError(disputeId, error);
+        });
     }
   };
 
@@ -79,12 +114,12 @@ const MyDisputes = () => {
     .filter(dispute => {
       if (!searchQuery) return true;
       
-      const productName = dispute.orderItemId?.productId?.name || '';
+      const productTitle = dispute.orderItemId?.productId?.title || '';
       const description = dispute.description || '';
       const searchLower = searchQuery.toLowerCase();
       
       return (
-        productName.toLowerCase().includes(searchLower) ||
+        productTitle.toLowerCase().includes(searchLower) ||
         description.toLowerCase().includes(searchLower)
       );
     });
@@ -174,7 +209,7 @@ const MyDisputes = () => {
                   </div>
                   
                   <h3 className="font-medium text-gray-900">
-                    {dispute.orderItemId?.productId?.name || 'Product Unavailable'}
+                    {dispute.orderItemId?.productId?.title || 'Product Unavailable'}
                   </h3>
                 </div>
                 <div className="flex items-center gap-3">

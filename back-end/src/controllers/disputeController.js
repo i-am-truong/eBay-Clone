@@ -278,7 +278,7 @@ exports.getBuyerDisputes = async (req, res) => {
         path: "orderItemId",
         populate: {
           path: "productId",
-          select: "name images price",
+          select: "title image price", // Fixed: title instead of name, image instead of images
         },
       })
       .sort({ createdAt: -1 });

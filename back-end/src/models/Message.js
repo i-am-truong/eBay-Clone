@@ -17,6 +17,17 @@ const messageSchema = new Schema(
       type: String,
       default: "",
     },
+    // Encryption fields
+    encrypted: {
+      type: Boolean,
+      default: false,
+    },
+    iv: {
+      type: String, // Initialization vector for AES-GCM (base64)
+    },
+    tag: {
+      type: String, // Authentication tag for AES-GCM (base64, used in Node crypto)
+    },
     image: {
       public_id: String,
       url: String,

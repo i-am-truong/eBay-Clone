@@ -53,6 +53,7 @@ import AuthProductDetail from './pages/ProductDetail/AuthProductDetail';
 import Chat from './pages/Chat/Chat'; // Import the Chat component
 import MyDisputes from './pages/Disputes/MyDisputes';
 import CreateDisputeForm from './pages/Disputes/CreateDisputeForm';
+import DisputeLogViewer from './pages/Disputes/DisputeLogViewer';
 import Profile from './pages/Profile/Profile'; // Import the Profile component
 import ReturnRequestsList from './pages/ReturnRequests/ReturnRequestsList';
 
@@ -106,6 +107,7 @@ const router = createBrowserRouter(
         <Route path="/auth/product/:productId" element={<AuthProductDetail />}></Route>
         <Route path="/disputes" element={<MyDisputes />}></Route>
         <Route path="/create-dispute/:orderItemId" element={<CreateDisputeForm />}></Route>
+        <Route path="/dispute-logs" element={<DisputeLogViewer />}></Route>
         <Route path="/return-requests" element={<ReturnRequestsList />}></Route>
       </Route>
       

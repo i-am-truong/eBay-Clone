@@ -8,6 +8,7 @@ const reviewSchema = new Schema(
     rating: { type: Number, min: 1, max: 5 }, // Optional for replies
     comment: { type: String, required: true },
     parentId: { type: Schema.Types.ObjectId, ref: "Review", default: null }, // Để reply
+    orderItemId: { type: Schema.Types.ObjectId, ref: "OrderItem" }, // Link to specific order item (allows multiple reviews for same product)
   },
   { timestamps: true }
 );

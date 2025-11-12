@@ -2,6 +2,9 @@ const socketIO = require("socket.io");
 const jwt = require("jsonwebtoken");
 const { User, Message, Conversation } = require("../models");
 const logger = require("../utils/logger");
+const cacheService = require("./cacheService");
+const keyExchangeService = require("./keyExchangeService");
+const encryptionService = require("../utils/encryption");
 
 // Map to store online users: { userId: socketId }
 const onlineUsers = new Map();
@@ -63,11 +66,58 @@ const initSocketServer = (server) => {
       logger.info(
         `[${new Date().toISOString()}] User ${userId} joined conversation ${conversationId}`
       );
-      
+
       // Debug: Check room membership
       const rooms = Array.from(socket.rooms);
-      logger.info(`[${new Date().toISOString()}] User ${userId} is now in rooms:`, rooms);
+      logger.info(
+        `[${new Date().toISOString()}] User ${userId} is now in rooms:`,
+        rooms
+      );
     });
+
+    // Handle encryption key request
+    socket.on(
+      "requestEncryptionKey",
+      async ({ conversationId, recipientId }) => {
+        try {
+          logger.info(
+            `[${new Date().toISOString()}] User ${userId} requesting encryption key for conversation ${conversationId}`
+          );
+
+          // Get or create encryption key for this conversation
+          const participants = [userId, recipientId];
+          const encryptionKey = keyExchangeService.getOrCreateKey(
+            conversationId,
+            participants
+          );
+
+          // Send key back to requester
+          socket.emit("encryptionKey", {
+            conversationId,
+            key: encryptionKey,
+          });
+
+          // Also send to the other participant if they're online
+          const recipientSocketId = onlineUsers.get(recipientId);
+          if (recipientSocketId) {
+            io.to(recipientSocketId).emit("encryptionKey", {
+              conversationId,
+              key: encryptionKey,
+            });
+          }
+
+          logger.info(
+            `[${new Date().toISOString()}] Encryption key sent for conversation ${conversationId}`
+          );
+        } catch (error) {
+          logger.error(`Error handling encryption key request:`, error);
+          socket.emit("keyError", {
+            message: "Failed to get encryption key",
+            error: error.message,
+          });
+        }
+      }
+    );
 
     // Handle leave conversation
     socket.on("leaveConversation", (conversationId) => {
@@ -82,8 +132,19 @@ const initSocketServer = (server) => {
       const messageTimestamp = new Date().toISOString();
 
       try {
-        logger.info(`[${messageTimestamp}] Received sendMessage event from user ${userId}:`, messageData);
-        const { recipientId, content, conversationId, image } = messageData;
+        logger.info(
+          `[${messageTimestamp}] Received sendMessage event from user ${userId}:`,
+          messageData
+        );
+        const {
+          recipientId,
+          content,
+          conversationId,
+          image,
+          encrypted,
+          iv,
+          tag,
+        } = messageData;
 
         logger.info(
           `[${messageTimestamp}] Message from ${userId} to ${recipientId} in conversation ${conversationId}`
@@ -97,9 +158,17 @@ const initSocketServer = (server) => {
           read: false,
         };
 
-        // Add content if provided
-        if (content) {
+        // Handle encrypted content
+        if (encrypted) {
+          messagePayload.encrypted = true;
+          messagePayload.content = content; // Already encrypted
+          if (iv) messagePayload.iv = iv;
+          if (tag) messagePayload.tag = tag;
+          logger.info(`[${messageTimestamp}] Storing encrypted message`);
+        } else if (content) {
+          // Plain text content (backward compatibility)
           messagePayload.content = content;
+          messagePayload.encrypted = false;
         }
 
         // Add image if provided
@@ -143,12 +212,21 @@ const initSocketServer = (server) => {
 
         await conversation.save();
 
+        // Invalidate cache for both users
+        await cacheService.invalidateConversationCache(userId);
+        await cacheService.invalidateConversationCache(recipientId);
+        await cacheService.invalidateMessageCache(conversationId);
+
         // Emit message to conversation room (excluding sender)
-        logger.info(`[${messageTimestamp}] Emitting newMessage to room ${conversationId} (excluding sender ${userId})`);
+        logger.info(
+          `[${messageTimestamp}] Emitting newMessage to room ${conversationId} (excluding sender ${userId})`
+        );
         socket.to(conversationId).emit("newMessage", newMessage);
 
         // Also emit to sender for confirmation (but with a different event)
-        logger.info(`[${messageTimestamp}] Sending messageSent to sender ${userId} for message ${newMessage._id}`);
+        logger.info(
+          `[${messageTimestamp}] Sending messageSent to sender ${userId} for message ${newMessage._id}`
+        );
         socket.emit("messageSent", newMessage);
 
         logger.info(
